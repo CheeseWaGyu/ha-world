@@ -1,0 +1,7 @@
+__pycache__/
+*.o
+*.bin
+bridge.json
+nice-pipes*.lua
+*.nes
+.DS_Store

@@ -1,0 +1,24 @@
+name: "HA World"
+description: "Lets the HA World NES game use a few chosen entities"
+version: "0.1.0"
+slug: "ha_world"
+init: false
+arch:
+  - aarch64
+  - amd64
+homeassistant_api: true
+ports:
+  8765/tcp: 8765
+ports_description:
+  8765/tcp: "Game bridge"
+options:
+  token: ""
+  allow_doors: false
+  entities: []
+schema:
+  token: password?
+  allow_doors: bool
+  entities:
+    - entity_id: str
+      name: "match(^[ -{}~]{1,8}$)"
+      read_only: bool?
