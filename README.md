@@ -3,7 +3,7 @@
 A small Mario-style world, running on a real NES game inside FCEUX, where blocks, pipes and coins control Home Assistant.
 The ROM is not modified: the program is loaded into RAM through a known arbitrary code execution glitch in Super Mario Bros.
 
-Game (FCEUX + Lua) ⇄ files ⇄ `client/bridge.py` ⇄ HTTP + token ⇄ HA World app ⇄ Home Assistant
+Game (FCEUX + Lua) ⇄ files ⇄ `client/bridge.py` ⇄ HTTPS + token ⇄ HA World app ⇄ Home Assistant
 
 ## 必要なもの
 - Home Assistant OS
@@ -14,12 +14,13 @@ Game (FCEUX + Lua) ⇄ files ⇄ `client/bridge.py` ⇄ HTTP + token ⇄ HA Worl
 ## 1. アプリを入れる
 1. 設定 → アプリ → アプリをインストール → 右上メニュー → リポジトリ
 2. このリポジトリの URL を追加し、**HA World** をインストールする。
-3. 設定タブでエンティティを登録して起動する([書き方](ha_world/DOCS.md))。
-4. ログに出るトークンを控える。
+3. Home Assistant の SSL フォルダーに証明書 (`fullchain.pem`) と秘密鍵 (`privkey.pem`) を用意する。
+4. 設定タブでエンティティを登録して起動する([書き方](ha_world/DOCS.md))。
+5. ログに出るトークンを控える。
 
 ## 2. 中継プログラム
     python3 client/bridge.py      # Windows: py client\bridge.py
-アドレス(通常 `http://homeassistant.local:8765`)とトークンを入力します。`--setup` でやり直せます。
+証明書の名前と一致する HTTPS アドレス(通常 `https://homeassistant.local:8765`)とトークンを入力します。クライアントは証明書を検証します。`--setup` でやり直せます。
 
 ## 3. ゲーム
 1. `nice-pipes.lua` を `client/` か、ホームの `ha-world/` に置く。

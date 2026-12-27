@@ -11,13 +11,19 @@ ports:
   8765/tcp: 8765
 ports_description:
   8765/tcp: "Game bridge"
+map:
+  - ssl:ro
 options:
   token: ""
   allow_doors: false
+  certfile: fullchain.pem
+  keyfile: privkey.pem
   entities: []
 schema:
   token: password?
   allow_doors: bool
+  certfile: str
+  keyfile: str
   entities:
     - entity_id: str
       name: "match(^[ -{}~]{1,8}$)"

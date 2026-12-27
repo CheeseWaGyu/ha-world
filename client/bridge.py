@@ -3,6 +3,7 @@
 Python 3.8 or later, standard library only. Works on macOS, Windows and Linux."""
 import argparse, getpass, json, os, sys, time, urllib.error, urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 DIR = Path.home() / "ha-world"
 CONFIG = DIR / "bridge.json"
@@ -14,12 +15,21 @@ def settings():
     args = ap.parse_args()
     DIR.mkdir(exist_ok=True)
     if CONFIG.exists() and not args.setup:
-        return json.loads(CONFIG.read_text(encoding="utf-8"))
-    url = input("App address [http://homeassistant.local:8765]: ").strip() or "http://homeassistant.local:8765"
-    token = getpass.getpass("Token (shown in the app's log; typing is hidden): ").strip()
-    cfg = {"url": url.rstrip("/"), "token": token}
-    CONFIG.touch(mode=0o600)
-    CONFIG.write_text(json.dumps(cfg), encoding="utf-8")
+        cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
+    else:
+        url = input("App address [https://homeassistant.local:8765]: ").strip() or "https://homeassistant.local:8765"
+        token = getpass.getpass("Token (shown in the app's log; typing is hidden): ").strip()
+        cfg = {"url": url.rstrip("/"), "token": token}
+    try:
+        parsed = urlsplit(cfg["url"])
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
+                or parsed.query or parsed.fragment):
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        ap.error("App address must be an HTTPS URL without credentials, query, or fragment")
+    if args.setup or not CONFIG.exists():
+        CONFIG.touch(mode=0o600)
+        CONFIG.write_text(json.dumps(cfg), encoding="utf-8")
     return cfg
 
 

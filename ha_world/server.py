@@ -1,5 +1,5 @@
 """HA World app: exposes only the configured entities, to a client that knows the app's own token."""
-import hashlib, hmac, json, os, secrets, threading, time, urllib.request
+import hashlib, hmac, json, os, secrets, ssl, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DATA = os.environ.get("DATA_DIR", "/data")
@@ -146,4 +146,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 print("HA World: %d entities, listening on port %d" % (len(ENTITIES), PORT))
-ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain(os.path.join("/ssl", OPT["certfile"]), os.path.join("/ssl", OPT["keyfile"]))
+server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+server.socket = context.wrap_socket(server.socket, server_side=True)
+server.serve_forever()
