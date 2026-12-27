@@ -76,7 +76,7 @@ def main():
     cfg = settings()
     for old in DIR.glob("cmd-*"):
         old.unlink()
-    entities, status, msg_id, msg, next_poll, shown = [], "starting", 0, "", 0.0, None
+    entities, status, msg_id, msg, next_poll, shown, shown_error = [], "starting", 0, "", 0.0, None, None
     print("Bridge running. Folder:", DIR, " (Ctrl+C to stop)")
     while True:
         try:
@@ -89,11 +89,17 @@ def main():
                 next_poll = time.monotonic() + 1.0
                 entities = call(cfg, "/v1/state")["entities"]
                 status = "ok"
+                shown_error = None
         except urllib.error.HTTPError as err:
             status, entities = ("bad token" if err.code == 401 else "app error %d" % err.code), []
+            shown_error = None
             next_poll = time.monotonic() + 5
         except (OSError, ValueError, KeyError) as err:
             status, entities = "app unreachable", []
+            error = str(getattr(err, "reason", err))
+            if error != shown_error:
+                print("Connection error:", error)
+                shown_error = error
             next_poll = time.monotonic() + 3
         if status != shown:
             shown = status
