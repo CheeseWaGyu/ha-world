@@ -37,6 +37,7 @@ local playerX, playerY = 20, 42
 local DECOR_FILE = DIR .. "crystal-decor.txt"
 local decor = {0, 0, 0, 0, 0, 0, 0, 0}
 local DECOR_NAMES = {"Empty", "Tree", "Lamp", "Fountain", "Sign"}
+local function say(text) notice, noticeFrames = text, 150; console:log(text) end
 
 -- mGBA 0.11 does not expose a global `storage` object. Persist decorations
 -- beside state.txt using ordinary Lua file I/O instead.
@@ -44,8 +45,15 @@ local function loadDecor()
   local f = io.open(DECOR_FILE, "r")
   if not f then return end
   for i = 1, 8 do
-    local value = tonumber(f:read("*l") or "")
-    if value and value >= 0 and value < #DECOR_NAMES then decor[i] = math.floor(value) end
+    local line = f:read("*l") or ""
+    local kind, x, y = line:match("^(%-?%d+),(%-?%d+),(%-?%d+)$")
+    if kind then
+      kind, x, y = tonumber(kind), tonumber(x), tonumber(y)
+      if kind >= 0 and kind < #DECOR_NAMES then decor[i] = {kind = kind, x = x, y = y} end
+    else
+      local legacy = tonumber(line)
+      if legacy and legacy >= 0 and legacy < #DECOR_NAMES then decor[i] = legacy end
+    end
   end
   f:close()
 end
@@ -54,7 +62,14 @@ local function saveDecor()
   local tmp = DECOR_FILE .. ".tmp"
   local f = io.open(tmp, "w")
   if not f then say("Cannot save decorations") return false end
-  for i = 1, 8 do f:write(tostring(decor[i] or 0), "\\n") end
+  for i = 1, 8 do
+    local item = decor[i] or 0
+    if type(item) == "table" then
+      f:write(string.format("%d,%d,%d\n", item.kind or 0, item.x or 20, item.y or 42))
+    else
+      f:write(string.format("%d,20,42\n", item))
+    end
+  end
   f:close()
   if not os.rename(tmp, DECOR_FILE) then say("Cannot update decoration file") return false end
   return true
@@ -65,8 +80,6 @@ local layer = canvas:newLayer(canvas:screenWidth(), canvas:screenHeight())
 local painter = image.newPainter(layer.image)
 painter:loadDefaultFont()
 painter:setFontSize(8)
-
-local function say(text) notice, noticeFrames = text, 150; console:log(text) end
 
 local function split(line)
   local t = {}
@@ -192,27 +205,30 @@ local function draw()
       painter:drawRectangle(x + 13, y + 20, 5, 5)
     end
     -- Decorative props are local to the Lua world and do not alter HA entities.
-    local prop = decor[i + 1] or 0
+    local item = decor[i + 1] or 0
+    local prop = type(item) == "table" and item.kind or item
+    local propX = type(item) == "table" and item.x or (x + 15)
+    local propY = type(item) == "table" and item.y or (y + 17)
     if prop == 1 then
       painter:setFillColor(0xFF245A36)
-      painter:drawCircle(x + 10, y + 8, 12)
+      painter:drawCircle(propX, propY - 8, 12)
       painter:setFillColor(0xFF8B633D)
-      painter:drawRectangle(x + 15, y + 17, 3, 10)
+      painter:drawRectangle(propX - 1, propY, 3, 10)
     elseif prop == 2 then
       painter:setFillColor(0xFFFFE58A)
-      painter:drawCircle(x + 10, y + 8, 8)
+      painter:drawCircle(propX, propY - 8, 8)
       painter:setFillColor(0xFF594A35)
-      painter:drawRectangle(x + 15, y + 16, 3, 11)
+      painter:drawRectangle(propX - 1, propY, 3, 11)
     elseif prop == 3 then
       painter:setFillColor(0xFF75C7D5)
-      painter:drawCircle(x + 8, y + 9, 14)
+      painter:drawCircle(propX, propY, 10)
       painter:setFillColor(0xFFB5E8E8)
-      painter:drawRectangle(x + 11, y + 13, 7, 2)
+      painter:drawRectangle(propX - 3, propY - 1, 7, 2)
     elseif prop == 4 then
       painter:setFillColor(0xFFFFE8A3)
-      painter:drawRectangle(x + 7, y + 9, 17, 9)
+      painter:drawRectangle(propX - 8, propY - 5, 17, 9)
       painter:setFillColor(0xFF493D32)
-      painter:drawText("!", x + 13, y + 9)
+      painter:drawText("!", propX - 2, propY - 5)
     end
   end
 
@@ -234,7 +250,7 @@ local function draw()
   painter:setFillColor(0xFFE5F1E8)
   painter:drawText(e and (e.value ~= "" and e.value or (e.on and "ON" or "OFF")) or "A: interact", 4, h - 14)
   painter:setFillColor(0xFFFFD36B)
-  local hint = editMode and "EDIT: A change nearby" or "B: edit / A: use nearby"
+  local hint = editMode and "EDIT: A place/change" or "B: edit / A: use nearby"
   painter:drawText(noticeFrames > 0 and notice or hint, 83, h - 14)
   layer:update()
 end
@@ -299,9 +315,12 @@ local function start()
         if distance > 22 * 22 then
           say("Move closer to an object")
         elseif editMode then
-          decor[selected + 1] = ((decor[selected + 1] or 0) + 1) % #DECOR_NAMES
+          local old = decor[selected + 1] or 0
+          local oldKind = type(old) == "table" and old.kind or old
+          local nextKind = (oldKind + 1) % #DECOR_NAMES
+          decor[selected + 1] = {kind = nextKind, x = playerX, y = playerY}
           saveDecor()
-          say("Placed: " .. DECOR_NAMES[decor[selected + 1] + 1])
+          say("Placed " .. DECOR_NAMES[nextKind + 1] .. " here")
         else
           activate(selected)
         end
