@@ -35,8 +35,11 @@ local seenReq, nextSlot, saved, nibbles = 0, 0, nil, 0
 local editMode, previousB, moveCooldown = false, false, 0
 local playerX, playerY = 20, 42
 local DECOR_FILE = DIR .. "crystal-decor.txt"
-local decor = {0, 0, 0, 0, 0, 0, 0, 0}
-local DECOR_NAMES = {"Empty", "Tree", "Lamp", "Fountain", "Sign"}
+-- Independent world decorations. These do not consume or replace HA entity slots.
+local DECOR_LIMIT = 24
+local decor = {}
+local DECOR_NAMES = {"Empty", "Plant", "Lamp", "Fountain", "Sign", "Sofa", "Table", "Clock", "Flowers", "Plush"}
+for i = 1, DECOR_LIMIT do decor[i] = {kind = 0, x = 0, y = 0} end
 local function say(text) notice, noticeFrames = text, 150; console:log(text) end
 
 -- mGBA 0.11 does not expose a global `storage` object. Persist decorations
@@ -44,15 +47,21 @@ local function say(text) notice, noticeFrames = text, 150; console:log(text) end
 local function loadDecor()
   local f = io.open(DECOR_FILE, "r")
   if not f then return end
-  for i = 1, 8 do
+  for i = 1, DECOR_LIMIT do
     local line = f:read("*l") or ""
     local kind, x, y = line:match("^(%-?%d+),(%-?%d+),(%-?%d+)$")
     if kind then
       kind, x, y = tonumber(kind), tonumber(x), tonumber(y)
-      if kind >= 0 and kind < #DECOR_NAMES then decor[i] = {kind = kind, x = x, y = y} end
+      if kind >= 0 and kind < #DECOR_NAMES then
+        decor[i] = {kind = kind, x = math.max(10, x), y = math.max(30, y)}
+      end
     else
+      -- Import the original eight-entry prototype format.
       local legacy = tonumber(line)
-      if legacy and legacy >= 0 and legacy < #DECOR_NAMES then decor[i] = legacy end
+      if legacy and legacy > 0 and legacy < #DECOR_NAMES then
+        local px, py = 42 + ((i - 1) % 4) * 66, 75 + ((i - 1) // 4) * 92
+        decor[i] = {kind = legacy, x = px, y = py}
+      end
     end
   end
   f:close()
@@ -62,13 +71,9 @@ local function saveDecor()
   local tmp = DECOR_FILE .. ".tmp"
   local f = io.open(tmp, "w")
   if not f then say("Cannot save decorations") return false end
-  for i = 1, 8 do
-    local item = decor[i] or 0
-    if type(item) == "table" then
-      f:write(string.format("%d,%d,%d\n", item.kind or 0, item.x or 20, item.y or 42))
-    else
-      f:write(string.format("%d,20,42\n", item))
-    end
+  for i = 1, DECOR_LIMIT do
+    local item = decor[i] or {kind = 0, x = 0, y = 0}
+    f:write(string.format("%d,%d,%d\n", item.kind or 0, item.x or 0, item.y or 0))
   end
   f:close()
   if not os.rename(tmp, DECOR_FILE) then say("Cannot update decoration file") return false end
@@ -139,14 +144,18 @@ local function packet(slot)
   return slot * 32 + (e and e.kind * 8 + (e.on and 4 or 0) or 0) + 2
 end
 
-local function plotCenter(slot)
-  return 5 + (slot % 4) * 39 + 15, 25 + (slot // 4) * 48 + 17
+-- HA devices are fixtures in the room, not cards in a dashboard.
+local function entityPoint(slot)
+  local w, h = layer.image.width, layer.image.height
+  local margin = math.max(34, math.floor(w * 0.12))
+  local col, row = slot % 4, slot // 4
+  return margin + col * math.floor((w - margin * 2) / 3), math.floor(h * 0.43) + row * math.floor(h * 0.25)
 end
 
-local function nearestPlot()
+local function nearestEntity()
   local best, bestDistance = nil, 99999
   for i = 0, 7 do
-    local x, y = plotCenter(i)
+    local x, y = entityPoint(i)
     local dx, dy = playerX - x, playerY - y
     local distance = dx * dx + dy * dy
     if distance < bestDistance then best, bestDistance = i, distance end
@@ -154,107 +163,190 @@ local function nearestPlot()
   return best, bestDistance
 end
 
+local function nearestDecoration()
+  local best, bestDistance = nil, 18 * 18
+  for i = 1, DECOR_LIMIT do
+    local d = decor[i]
+    if d and d.kind > 0 then
+      local dx, dy = playerX - d.x, playerY - d.y
+      local distance = dx * dx + dy * dy
+      if distance < bestDistance then best, bestDistance = i, distance end
+    end
+  end
+  return best, bestDistance
+end
+
+local function placeDecoration()
+  local found = nearestDecoration()
+  if found then
+    local d = decor[found]
+    d.kind = (d.kind + 1) % #DECOR_NAMES
+    if d.kind == 0 then say("Decoration removed")
+    else say(DECOR_NAMES[d.kind + 1] .. " selected") end
+    saveDecor()
+    return
+  end
+  for i = 1, DECOR_LIMIT do
+    if not decor[i] or decor[i].kind == 0 then
+      decor[i] = {kind = 1, x = playerX, y = playerY}
+      saveDecor()
+      say("Plant placed")
+      return
+    end
+  end
+  say("Decoration space is full")
+end
+
 local function draw()
-  -- Crystal-inspired pocket world rendered by mGBA's Lua canvas.
-  -- The Game Boy-side program remains responsible for input/slot transport.
   local w, h = layer.image.width, layer.image.height
-  local slot = emu:read8(CURSOR)
-  local sx, sy = slot % 4, slot // 4
+  local near, distance = nearestEntity()
+  local e = distance <= 28 * 28 and entities[near] or nil
+  local selected = emu:read8(CURSOR)
 
   painter:setBlend(false)
   painter:setStrokeWidth(0)
   painter:setFill(true)
-  painter:setFillColor(0xFF182C38)
+
+  -- Johto-inspired interior: warm timber walls, tiled floor and a central rug.
+  painter:setFillColor(0xFF182A35)
   painter:drawRectangle(0, 0, w, h)
-
-  -- Grass-and-water checkerboard background.
-  for y = 0, 7 do
-    for x = 0, 9 do
-      local water = ((x + y) % 5 == 0)
-      painter:setFillColor(water and 0xFF315D70 or 0xFF426B4A)
-      painter:drawRectangle(x * 16, y * 16, 16, 16)
+  painter:setFillColor(0xFF8B6047)
+  painter:drawRectangle(0, 0, w, h - 28)
+  painter:setFillColor(0xFFB88761)
+  painter:drawRectangle(5, 20, w - 10, h - 53)
+  local tileColors = {0xFFD6B98A, 0xFFCBAA7B, 0xFFD0B183, 0xFFC5A274}
+  for y = 22, h - 34, 16 do
+    for x = 7, w - 10, 16 do
+      local c = tileColors[((x // 16 + y // 16) % 4) + 1]
+      painter:setFillColor(c)
+      painter:drawRectangle(x, y, 15, 15)
+      painter:setFillColor(0xFFB58D67)
+      painter:drawRectangle(x, y + 14, 15, 1)
     end
   end
 
-  -- Header and world frame.
-  painter:setFillColor(0xFF17232B)
-  painter:drawRectangle(0, 0, w, 17)
-  painter:setFillColor(0xFFFFE8A3)
-  painter:drawText("HA WORLD  /  CRYSTAL", 4, 4)
+  -- Wall trim, windows and doorway.
+  painter:setFillColor(0xFF573C38)
+  painter:drawRectangle(0, 16, w, 5)
+  painter:setFillColor(0xFF294D61)
+  painter:drawRectangle(math.floor(w * 0.18), 3, 48, 13)
+  painter:setFillColor(0xFF8ED0D2)
+  painter:drawRectangle(math.floor(w * 0.18) + 3, 6, 42, 7)
+  painter:setFillColor(0xFFE8D29A)
+  painter:drawRectangle(math.floor(w * 0.18) + 23, 5, 2, 9)
+  painter:drawRectangle(math.floor(w * 0.18) + 4, 9, 40, 2)
+  painter:setFillColor(0xFF63433B)
+  painter:drawRectangle(w - 43, 2, 31, 15)
+  painter:setFillColor(0xFFB98255)
+  painter:drawRectangle(w - 40, 5, 25, 10)
 
-  -- Eight little plots. Left/right in the game moves the player between them.
+  -- Rug gives the scene a focal point without dividing it into dashboard cells.
+  painter:setFillColor(0xFF7B3947)
+  painter:drawRectangle(math.floor(w * 0.28), math.floor(h * 0.48), math.floor(w * 0.44), math.floor(h * 0.27))
+  painter:setFillColor(0xFFE5B879)
+  painter:drawRectangle(math.floor(w * 0.28) + 4, math.floor(h * 0.48) + 4, math.floor(w * 0.44) - 8, math.floor(h * 0.27) - 8)
+  painter:setFillColor(0xFF9A5360)
+  painter:drawRectangle(math.floor(w * 0.28) + 8, math.floor(h * 0.48) + 8, math.floor(w * 0.44) - 16, math.floor(h * 0.27) - 16)
+
+  -- A few permanent room fixtures establish the lived-in scale.
+  painter:setFillColor(0xFF694533)
+  painter:drawRectangle(12, 35, 38, 22)
+  painter:setFillColor(0xFFB87C50)
+  painter:drawRectangle(15, 38, 32, 16)
+  painter:setFillColor(0xFF385B56)
+  painter:drawRectangle(w - 54, 34, 38, 25)
+  painter:setFillColor(0xFF75A69A)
+  painter:drawRectangle(w - 50, 37, 30, 18)
+
+  -- Independent decorations: no HA slot is required.
+  for i = 1, DECOR_LIMIT do
+    local d = decor[i]
+    if d and d.kind and d.kind > 0 then
+      local x, y = d.x, d.y
+      if d.kind == 1 then
+        painter:setFillColor(0xFF28583A); painter:drawCircle(x, y - 7, 9)
+        painter:setFillColor(0xFF4C8A50); painter:drawCircle(x - 4, y - 10, 5)
+        painter:setFillColor(0xFF805538); painter:drawRectangle(x - 2, y, 4, 8)
+      elseif d.kind == 2 then
+        painter:setFillColor(0xFF72513A); painter:drawRectangle(x - 2, y - 2, 4, 12)
+        painter:setFillColor(0xFFFFD66F); painter:drawCircle(x, y - 8, 7)
+        painter:setFillColor(0xFFFFF0B0); painter:drawCircle(x, y - 8, 3)
+      elseif d.kind == 3 then
+        painter:setFillColor(0xFF397B91); painter:drawRectangle(x - 10, y - 5, 20, 10)
+        painter:setFillColor(0xFF8AD3D2); painter:drawRectangle(x - 6, y - 3, 12, 3)
+      elseif d.kind == 4 then
+        painter:setFillColor(0xFF79543A); painter:drawRectangle(x - 2, y - 2, 4, 12)
+        painter:setFillColor(0xFFE8C77F); painter:drawRectangle(x - 9, y - 12, 18, 11)
+        painter:setFillColor(0xFF6B4A39); painter:drawText("!", x - 2, y - 11)
+      elseif d.kind == 5 then
+        painter:setFillColor(0xFF6D3F59); painter:drawRectangle(x - 12, y - 8, 24, 15)
+        painter:setFillColor(0xFFB56B75); painter:drawRectangle(x - 9, y - 6, 18, 8)
+      elseif d.kind == 6 then
+        painter:setFillColor(0xFF805538); painter:drawRectangle(x - 11, y - 7, 22, 5)
+        painter:drawRectangle(x - 8, y - 2, 3, 9); painter:drawRectangle(x + 5, y - 2, 3, 9)
+      elseif d.kind == 7 then
+        painter:setFillColor(0xFF5B5147); painter:drawRectangle(x - 8, y - 12, 16, 19)
+        painter:setFillColor(0xFFEAD69B); painter:drawRectangle(x - 5, y - 9, 10, 11)
+        painter:setFillColor(0xFF5B5147); painter:drawRectangle(x, y - 8, 1, 5)
+      elseif d.kind == 8 then
+        painter:setFillColor(0xFF3D7B48); painter:drawRectangle(x - 1, y - 2, 3, 9)
+        painter:setFillColor(0xFFE98B9A); painter:drawCircle(x - 4, y - 7, 4)
+        painter:setFillColor(0xFFFFD66F); painter:drawCircle(x + 4, y - 8, 4)
+      elseif d.kind == 9 then
+        painter:setFillColor(0xFF355A75); painter:drawRectangle(x - 7, y - 10, 14, 16)
+        painter:setFillColor(0xFFE6C99B); painter:drawCircle(x, y - 10, 6)
+        painter:setFillColor(0xFF263C4A); painter:drawRectangle(x - 4, y - 12, 2, 2)
+        painter:drawRectangle(x + 2, y - 12, 2, 2)
+      end
+    end
+  end
+
+  -- HA fixtures are always present in the world; their appearance follows live state.
   for i = 0, 7 do
-    local x, y = 5 + (i % 4) * 39, 25 + (i // 4) * 48
-    local e = entities[i]
-    local selected = i == slot
-    painter:setFillColor(selected and 0xFFFFD36B or 0xFF243C43)
-    painter:drawRectangle(x - 2, y - 2, 35, 39)
-    painter:setFillColor(e and (e.available and 0xFF79B98A or 0xFF9A7777) or 0xFF78966B)
-    painter:drawRectangle(x, y, 31, 35)
-    painter:setFillColor(0xFF20352E)
-    painter:drawRectangle(x + 3, y + 4, 25, 8)
-    painter:setFillColor(0xFFFFF2D0)
-    painter:drawText(string.format("%02d", i + 1), x + 4, y + 4)
-    painter:setFillColor(e and (e.on and 0xFFFFD36B or 0xFFB9D9D0) or 0xFF4D7657)
-    painter:drawRectangle(x + 10, y + 17, 11, 11)
-    if e then
-      painter:setFillColor(0xFF17232B)
-      painter:drawText(e.kind == SENSOR and "S" or (e.kind == SCENE and "*" or "H"), x + 13, y + 19)
-    else
-      painter:setFillColor(0xFF315D70)
-      painter:drawRectangle(x + 13, y + 20, 5, 5)
+    local x, y = entityPoint(i)
+    local ent = entities[i]
+    painter:setFillColor(0xFF765039)
+    painter:drawRectangle(x - 9, y - 5, 18, 13)
+    painter:setFillColor(ent and ent.available and (ent.on and 0xFFFFD36B or 0xFF9AB7A6) or 0xFF777777)
+    painter:drawRectangle(x - 7, y - 11, 14, 8)
+    painter:setFillColor(0xFF344B4B)
+    painter:drawRectangle(x - 4, y - 9, 8, 4)
+    if ent and ent.on then
+      painter:setFillColor(0xFFFFE7A0)
+      painter:drawCircle(x, y - 13, 3)
     end
-    -- Decorative props are local to the Lua world and do not alter HA entities.
-    local item = decor[i + 1] or 0
-    local prop = type(item) == "table" and item.kind or item
-    local propX = type(item) == "table" and item.x or (x + 15)
-    local propY = type(item) == "table" and item.y or (y + 17)
-    if prop == 1 then
-      painter:setFillColor(0xFF245A36)
-      painter:drawCircle(propX, propY - 8, 12)
-      painter:setFillColor(0xFF8B633D)
-      painter:drawRectangle(propX - 1, propY, 3, 10)
-    elseif prop == 2 then
-      painter:setFillColor(0xFFFFE58A)
-      painter:drawCircle(propX, propY - 8, 8)
-      painter:setFillColor(0xFF594A35)
-      painter:drawRectangle(propX - 1, propY, 3, 11)
-    elseif prop == 3 then
-      painter:setFillColor(0xFF75C7D5)
-      painter:drawCircle(propX, propY, 10)
-      painter:setFillColor(0xFFB5E8E8)
-      painter:drawRectangle(propX - 3, propY - 1, 7, 2)
-    elseif prop == 4 then
-      painter:setFillColor(0xFFFFE8A3)
-      painter:drawRectangle(propX - 8, propY - 5, 17, 9)
-      painter:setFillColor(0xFF493D32)
-      painter:drawText("!", propX - 2, propY - 5)
+    if i == selected then
+      painter:setFillColor(0xFFFFF0B0)
+      painter:drawRectangle(x - 12, y - 15, 24, 1)
     end
   end
 
-  -- Player avatar walks around the miniature garden.
-  painter:setFillColor(0xFF17232B)
-  painter:drawCircle(playerX, playerY, 5)
-  painter:setFillColor(0xFFFFFFFF)
-  painter:drawCircle(playerX, playerY - 1, 3)
-  painter:setFillColor(0xFFCE5260)
-  painter:drawRectangle(playerX - 3, playerY + 1, 6, 4)
+  -- Player sprite, drawn last so it remains readable over the room.
+  painter:setFillColor(0xFF273C4A)
+  painter:drawCircle(playerX, playerY - 2, 6)
+  painter:setFillColor(0xFFE9C99A)
+  painter:drawCircle(playerX, playerY - 3, 4)
+  painter:setFillColor(0xFFB84E58)
+  painter:drawRectangle(playerX - 5, playerY + 1, 10, 7)
+  painter:setFillColor(0xFF344B4B)
+  painter:drawRectangle(playerX - 5, playerY + 7, 4, 3)
+  painter:drawRectangle(playerX + 1, playerY + 7, 4, 3)
 
-  -- Context panel.
-  painter:setFillColor(0xFF17232B)
-  painter:drawRectangle(0, h - 29, w, 29)
-  painter:setFillColor(0xFFFFE8A3)
-  local near, distance = nearestPlot()
-  local e = (distance <= 22 * 22) and entities[near] or nil
-  painter:drawText(e and e.name or (distance <= 22 * 22 and ("Plot " .. (near + 1)) or "Walk to an object"), 4, h - 25)
-  painter:setFillColor(0xFFE5F1E8)
-  painter:drawText(e and (e.value ~= "" and e.value or (e.on and "ON" or "OFF")) or "A: interact", 4, h - 14)
-  painter:setFillColor(0xFFFFD36B)
-  local hint = editMode and "EDIT: A place/change" or "B: edit / A: use nearby"
-  painter:drawText(noticeFrames > 0 and notice or hint, 83, h - 14)
+  -- Crystal-style message window replaces the persistent dashboard footer.
+  painter:setFillColor(0xFF263C4A)
+  painter:drawRectangle(2, h - 27, w - 4, 25)
+  painter:setFillColor(0xFFE9E2C8)
+  painter:drawRectangle(4, h - 25, w - 8, 21)
+  painter:setFillColor(0xFF263C4A)
+  painter:drawRectangle(6, h - 23, w - 12, 17)
+  painter:setFillColor(0xFFFFF1C9)
+  local label = noticeFrames > 0 and notice or (editMode and "DECORATE: A place / change" or (e and e.name or "Your room"))
+  painter:drawText(label, 11, h - 20)
+  painter:setFillColor(0xFFB9D9D0)
+  local detail = editMode and "B: finish   D-pad: move" or (e and (e.value ~= "" and e.value or (e.on and "ON" or "OFF")) or "Walk up to a device")
+  painter:drawText(detail, 11, h - 10)
   layer:update()
 end
-
 local function start()
   local hex = CODE:gsub("%s+", "")
   for i = 0, #hex / 2 - 1 do emu:write8(0xC000 + i, tonumber(hex:sub(2 * i + 1, 2 * i + 2), 16)) end
@@ -304,25 +396,19 @@ local function start()
       say(editMode and "Edit mode: A changes nearby decor" or "World mode: A interacts nearby")
     end
     previousB = b
-    local near, nearDistance = nearestPlot()
-    if nearDistance <= 22 * 22 then emu:write8(CURSOR, near) end
+    local near, nearDistance = nearestEntity()
+    if nearDistance <= 28 * 28 then emu:write8(CURSOR, near) end
 
     local count = emu:read8(REQ_COUNT)
     if count ~= seenReq then
       seenReq = count
       if clock > 10 then
-        local selected, distance = nearestPlot()
-        if distance > 22 * 22 then
-          say("Move closer to an object")
-        elseif editMode then
-          local old = decor[selected + 1] or 0
-          local oldKind = type(old) == "table" and old.kind or old
-          local nextKind = (oldKind + 1) % #DECOR_NAMES
-          decor[selected + 1] = {kind = nextKind, x = playerX, y = playerY}
-          saveDecor()
-          say("Placed " .. DECOR_NAMES[nextKind + 1] .. " here")
+        if editMode then
+          placeDecoration()
         else
-          activate(selected)
+          local selected, distance = nearestEntity()
+          if distance > 28 * 28 then say("Walk closer to a device")
+          else activate(selected) end
         end
       end
     end
