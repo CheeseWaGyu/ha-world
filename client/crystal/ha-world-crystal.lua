@@ -1,0 +1,152 @@
+-- HA WORLD for Pokemon Crystal (English) - stage 1 prototype, for mGBA 0.11.
+-- DEVELOPMENT SHORTCUT: this writes the program straight into RAM and jumps to it.
+-- The arbitrary code execution glitch will replace that part later.
+-- Run client/bridge.py, start the game, then load this file in Tools > Scripting.
+-- Left/Right: choose a block. A: use it. Reset the game to go back to Pokemon.
+
+-- BEGIN GENERATED (src/crystal/build.py)
+local CODE = [[
+f331f0cff040cb7f2809f044fe9038faafe040afe0262100ce012000cd28c13e
+01e04f210098010004afcd28c1e04f210098010004cd28c1210080110000cd32
+c111ff00cd32c11100ffcd32c111ffffcd32c13e80e068213cc106082ae06905
+20faafe042e0433e91e040f044fe9030faf044fe9038facd82c0cdaec0cdf4c0
+18e92102991110ce0e001a13cb573e0128023e0277e57dc6406ffa02ceb93e03
+2801af77e123230c79fe0820ddc93e20e000f000f000f0002fe60fcb37473e10
+e000f000f000f0002fe60fb047fa03ce2fa04f78ea03cefa02cecb6128013ccb
+6928013de607ea02cecb41c8ea00ce2101ce34c93e10e00000f000f000f0002f
+e60fcb374700f000f000f0002fe60fb000473e30e000cb48c878cb370fe6075f
+16002110ce1970c95772230b78b120f97ac906087b227a220520f9c9ca7e1042
+ff031f00
+]]
+local HiBegin = 0xC0F8
+local LoBegin = 0xC105
+local DataEnd = 0xC110
+-- END GENERATED
+
+local DIR = (os.getenv("USERPROFILE") or os.getenv("HOME") or ".") .. "/ha-world/"
+local REQ_SLOT, REQ_COUNT, CURSOR = 0xCE00, 0xCE01, 0xCE02
+local COVER, SCENE, SENSOR = 1, 2, 3
+
+assert(emu and emu:getGameTitle():find("PM_CRYSTAL"), "Load Pokemon Crystal first")
+
+local entities, status, online, lastMsg = {}, "bridge offline", false, nil
+local clock, commandNo, notice, noticeFrames = 0, 0, "", 0
+local seenReq, nextSlot, saved, nibbles = 0, 0, nil, 0
+local layer = canvas:newLayer(canvas:screenWidth(), canvas:screenHeight())
+local painter = image.newPainter(layer.image)
+painter:loadDefaultFont()
+painter:setFontSize(8)
+
+local function say(text) notice, noticeFrames = text, 150; console:log(text) end
+
+local function split(line)
+  local t = {}
+  for field in (line .. "|"):gmatch("([^|]*)|") do t[#t + 1] = field end
+  return t
+end
+
+-- Same state.txt / cmd-*.txt format as the NES script, so bridge.py and the app are unchanged.
+local function refresh()
+  local f = io.open(DIR .. "state.txt", "r")
+  local text = f and f:read("*a")
+  if f then f:close() end
+  if not text or not text:find("\nEND") then return end
+  local lines = {}
+  for line in text:gmatch("[^\r\n]+") do lines[#lines + 1] = line end
+  local head = split(lines[1] or "")
+  if head[1] ~= "HAW1" then return end
+  local fresh = math.abs(os.time() - (tonumber(head[2]) or 0)) <= 5
+  status = fresh and head[3] or "bridge offline"
+  online = status == "ok"
+  if lastMsg and head[4] ~= lastMsg and head[5] ~= "" then say("HA: " .. head[5]) end
+  lastMsg = head[4]
+  entities = {}
+  if not online then return end
+  for i = 2, #lines - 1 do
+    local p = split(lines[i])
+    local slot, kind = tonumber(p[1]), tonumber(p[3])
+    if slot and kind and slot >= 0 and slot < 8 then
+      entities[slot] = { key = p[2], kind = kind, on = p[4] == "1", available = p[5] == "1",
+                         name = p[6], value = p[7] or "" }
+    end
+  end
+end
+
+local function command(slot, key)
+  commandNo = commandNo + 1
+  local name = string.format("%scmd-%d-%04d", DIR, os.time(), commandNo % 10000)
+  local f = io.open(name .. ".tmp", "w")
+  if not f then return false end
+  f:write(os.time(), "|", slot, "|", key)
+  f:close()
+  return os.rename(name .. ".tmp", name .. ".txt")
+end
+
+local function activate(slot)
+  local e = entities[slot]
+  if not online then say("HA: " .. status)
+  elseif not e then return
+  elseif not e.available then say(e.name .. " is unavailable")
+  elseif e.kind == SENSOR then say(e.name .. ": " .. (e.value ~= "" and e.value or (e.on and "ON" or "OFF")))
+  elseif not command(slot, e.key) then say("cannot write to " .. DIR)
+  elseif e.kind == SCENE then say("Scene: " .. e.name) end
+end
+
+local function packet(slot)
+  local e = entities[slot]
+  return slot * 32 + (e and e.kind * 8 + (e.on and 4 or 0) or 0) + 2
+end
+
+local function draw()
+  painter:setBlend(false)
+  painter:setStrokeWidth(0)
+  painter:setFill(true)
+  painter:setFillColor(0x00000000)
+  painter:drawRectangle(0, 0, layer.image.width, layer.image.height)
+  painter:setBlend(true)
+  painter:setFillColor(0xFF000000)
+  local slot = emu:read8(CURSOR)
+  local e = entities[slot]
+  painter:drawText(string.format("%d %s %s", slot + 1, e and e.name or "-", e and e.value or ""), 4, 4)
+  painter:drawText(noticeFrames > 0 and notice or "HA: " .. status, 4, 128)
+  layer:update()
+end
+
+local function start()
+  local hex = CODE:gsub("%s+", "")
+  for i = 0, #hex / 2 - 1 do emu:write8(0xC000 + i, tonumber(hex:sub(2 * i + 1, 2 * i + 2), 16)) end
+  emu:writeRegister("pc", 0xC000)
+
+  local breaks = {}
+  local function restore()
+    if saved then emu:setKeys(saved); saved = nil end
+  end
+  breaks[1] = emu:setBreakpoint(function()
+    saved, nibbles = emu:getKeys(), packet(nextSlot)
+    emu:setKeys(nibbles // 16)
+    nextSlot = (nextSlot + 1) % 8
+  end, HiBegin)
+  breaks[2] = emu:setBreakpoint(function() emu:setKeys(nibbles % 16) end, LoBegin)
+  breaks[3] = emu:setBreakpoint(restore, DataEnd)
+
+  local frame
+  local function stop()
+    restore()
+    for _, id in ipairs(breaks) do emu:clearBreakpoint(id) end
+    callbacks:remove(frame)
+  end
+  frame = callbacks:add("frame", function()
+    clock = clock + 1
+    if clock % 20 == 1 then refresh() end
+    local count = emu:read8(REQ_COUNT)
+    if count ~= seenReq then
+      seenReq = count
+      if clock > 10 then activate(emu:read8(REQ_SLOT)) end
+    end
+    if noticeFrames > 0 then noticeFrames = noticeFrames - 1 end
+    draw()
+  end)
+  callbacks:oneshot("reset", stop)
+end
+
+start()
