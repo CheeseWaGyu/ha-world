@@ -33,7 +33,7 @@ local entities, status, online, lastMsg = {}, "bridge offline", false, nil
 local clock, commandNo, notice, noticeFrames = 0, 0, "", 0
 local seenReq, nextSlot, saved, nibbles = 0, 0, nil, 0
 local editMode, previousB, moveCooldown = false, false, 0
-local playerX, playerY = 20, 42
+local playerX, playerY = 78, 88
 local DECOR_FILE = DIR .. "crystal-decor.txt"
 -- Independent world decorations. These do not consume or replace HA entity slots.
 local DECOR_LIMIT = 24
