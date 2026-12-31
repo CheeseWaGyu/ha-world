@@ -98,17 +98,72 @@ local function packet(slot)
 end
 
 local function draw()
+  -- Crystal-inspired pocket world rendered by mGBA's Lua canvas.
+  -- The Game Boy-side program remains responsible for input/slot transport.
+  local w, h = layer.image.width, layer.image.height
+  local slot = emu:read8(CURSOR)
+  local sx, sy = slot % 4, slot // 4
+
   painter:setBlend(false)
   painter:setStrokeWidth(0)
   painter:setFill(true)
-  painter:setFillColor(0x00000000)
-  painter:drawRectangle(0, 0, layer.image.width, layer.image.height)
-  painter:setBlend(true)
-  painter:setFillColor(0xFF000000)
-  local slot = emu:read8(CURSOR)
+  painter:setFillColor(0xFF182C38)
+  painter:drawRectangle(0, 0, w, h)
+
+  -- Grass-and-water checkerboard background.
+  for y = 0, 7 do
+    for x = 0, 9 do
+      local water = ((x + y) % 5 == 0)
+      painter:setFillColor(water and 0xFF315D70 or 0xFF426B4A)
+      painter:drawRectangle(x * 16, y * 16, 16, 16)
+    end
+  end
+
+  -- Header and world frame.
+  painter:setFillColor(0xFF17232B)
+  painter:drawRectangle(0, 0, w, 17)
+  painter:setFillColor(0xFFFFE8A3)
+  painter:drawText("HA WORLD  /  CRYSTAL", 4, 4)
+
+  -- Eight little plots. Left/right in the game moves the player between them.
+  for i = 0, 7 do
+    local x, y = 5 + (i % 4) * 39, 25 + (i // 4) * 48
+    local e = entities[i]
+    local selected = i == slot
+    painter:setFillColor(selected and 0xFFFFD36B or 0xFF243C43)
+    painter:drawRectangle(x - 2, y - 2, 35, 39)
+    painter:setFillColor(e and (e.available and 0xFF79B98A or 0xFF9A7777) or 0xFF78966B)
+    painter:drawRectangle(x, y, 31, 35)
+    painter:setFillColor(0xFF20352E)
+    painter:drawRectangle(x + 3, y + 4, 25, 8)
+    painter:setFillColor(0xFFFFF2D0)
+    painter:drawText(string.format("%02d", i + 1), x + 4, y + 4)
+    painter:setFillColor(e and (e.on and 0xFFFFD36B or 0xFFB9D9D0) or 0xFF4D7657)
+    painter:drawRectangle(x + 10, y + 17, 11, 11)
+    if e then
+      painter:setFillColor(0xFF17232B)
+      painter:drawText(e.kind == SENSOR and "S" or (e.kind == SCENE and "*" or "H"), x + 13, y + 19)
+    else
+      painter:setFillColor(0xFF315D70)
+      painter:drawRectangle(x + 13, y + 20, 5, 5)
+    end
+    if selected then
+      -- A tiny trainer marker shows the current position.
+      painter:setFillColor(0xFFFFFFFF)
+      painter:drawText("@", x + 11, y + 29)
+    end
+  end
+
+  -- Context panel.
+  painter:setFillColor(0xFF17232B)
+  painter:drawRectangle(0, h - 29, w, 29)
+  painter:setFillColor(0xFFFFE8A3)
   local e = entities[slot]
-  painter:drawText(string.format("%d %s %s", slot + 1, e and e.name or "-", e and e.value or ""), 4, 4)
-  painter:drawText(noticeFrames > 0 and notice or "HA: " .. status, 4, 128)
+  painter:drawText(e and e.name or ("Plot " .. (slot + 1) .. " / Empty"), 4, h - 25)
+  painter:setFillColor(0xFFE5F1E8)
+  painter:drawText(e and (e.value ~= "" and e.value or (e.on and "ON" or "OFF")) or "A: interact", 4, h - 14)
+  painter:setFillColor(0xFFFFD36B)
+  painter:drawText(noticeFrames > 0 and notice or ("HA: " .. status), 83, h - 14)
   layer:update()
 end
 
