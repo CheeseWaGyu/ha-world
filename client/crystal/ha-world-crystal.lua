@@ -32,7 +32,8 @@ assert(emu and emu:getGameTitle():find("PM_CRYSTAL"), "Load Pokemon Crystal firs
 local entities, status, online, lastMsg = {}, "bridge offline", false, nil
 local clock, commandNo, notice, noticeFrames = 0, 0, "", 0
 local seenReq, nextSlot, saved, nibbles = 0, 0, nil, 0
-local editMode, previousUp, previousDown, previousB = false, false, false, false
+local editMode, previousB, moveCooldown = false, false, 0
+local playerX, playerY = 20, 42
 local DECOR_FILE = DIR .. "crystal-decor.txt"
 local decor = {0, 0, 0, 0, 0, 0, 0, 0}
 local DECOR_NAMES = {"Empty", "Tree", "Lamp", "Fountain", "Sign"}
@@ -125,6 +126,21 @@ local function packet(slot)
   return slot * 32 + (e and e.kind * 8 + (e.on and 4 or 0) or 0) + 2
 end
 
+local function plotCenter(slot)
+  return 5 + (slot % 4) * 39 + 15, 25 + (slot // 4) * 48 + 17
+end
+
+local function nearestPlot()
+  local best, bestDistance = nil, 99999
+  for i = 0, 7 do
+    local x, y = plotCenter(i)
+    local dx, dy = playerX - x, playerY - y
+    local distance = dx * dx + dy * dy
+    if distance < bestDistance then best, bestDistance = i, distance end
+  end
+  return best, bestDistance
+end
+
 local function draw()
   -- Crystal-inspired pocket world rendered by mGBA's Lua canvas.
   -- The Game Boy-side program remains responsible for input/slot transport.
@@ -198,23 +214,27 @@ local function draw()
       painter:setFillColor(0xFF493D32)
       painter:drawText("!", x + 13, y + 9)
     end
-    if selected then
-      -- A tiny trainer marker shows the current position.
-      painter:setFillColor(0xFFFFFFFF)
-      painter:drawText("@", x + 11, y + 29)
-    end
   end
+
+  -- Player avatar walks around the miniature garden.
+  painter:setFillColor(0xFF17232B)
+  painter:drawCircle(playerX, playerY, 5)
+  painter:setFillColor(0xFFFFFFFF)
+  painter:drawCircle(playerX, playerY - 1, 3)
+  painter:setFillColor(0xFFCE5260)
+  painter:drawRectangle(playerX - 3, playerY + 1, 6, 4)
 
   -- Context panel.
   painter:setFillColor(0xFF17232B)
   painter:drawRectangle(0, h - 29, w, 29)
   painter:setFillColor(0xFFFFE8A3)
-  local e = entities[slot]
-  painter:drawText(e and e.name or ("Plot " .. (slot + 1) .. " / Empty"), 4, h - 25)
+  local near, distance = nearestPlot()
+  local e = (distance <= 22 * 22) and entities[near] or nil
+  painter:drawText(e and e.name or (distance <= 22 * 22 and ("Plot " .. (near + 1)) or "Walk to an object"), 4, h - 25)
   painter:setFillColor(0xFFE5F1E8)
   painter:drawText(e and (e.value ~= "" and e.value or (e.on and "ON" or "OFF")) or "A: interact", 4, h - 14)
   painter:setFillColor(0xFFFFD36B)
-  local hint = editMode and ("EDIT: A place " .. (DECOR_NAMES[(decor[slot + 1] or 0) + 1])) or "B: edit"
+  local hint = editMode and "EDIT: A change nearby" or "B: edit / A: use nearby"
   painter:drawText(noticeFrames > 0 and notice or hint, 83, h - 14)
   layer:update()
 end
@@ -246,26 +266,39 @@ local function start()
     clock = clock + 1
     if clock % 20 == 1 then refresh() end
 
-    -- The tiny WRAM program currently handles left/right. Add vertical navigation
-    -- here so the 4x2 world grid can be traversed without touching the bridge/ASM.
+    -- Walk the avatar with the D-pad. Movement is handled in Lua so the
+    -- existing Game Boy-side HA packet transport and bridge remain untouched.
+    local left = emu:getKey(C.GB_KEY.LEFT) ~= 0
+    local right = emu:getKey(C.GB_KEY.RIGHT) ~= 0
     local up = emu:getKey(C.GB_KEY.UP) ~= 0
     local down = emu:getKey(C.GB_KEY.DOWN) ~= 0
     local b = emu:getKey(C.GB_KEY.B) ~= 0
-    local current = emu:read8(CURSOR) % 8
-    if up and not previousUp then emu:write8(CURSOR, (current + 4) % 8) end
-    if down and not previousDown then emu:write8(CURSOR, (current + 4) % 8) end
+    if moveCooldown > 0 then moveCooldown = moveCooldown - 1 end
+    if moveCooldown == 0 then
+      local moved = false
+      if left then playerX = math.max(7, playerX - 8); moved = true
+      elseif right then playerX = math.min(layer.image.width - 7, playerX + 8); moved = true
+      elseif up then playerY = math.max(22, playerY - 8); moved = true
+      elseif down then playerY = math.min(layer.image.height - 35, playerY + 8); moved = true end
+      if moved then moveCooldown = 5 end
+    end
+    local b = emu:getKey(C.GB_KEY.B) ~= 0
     if b and not previousB then
       editMode = not editMode
-      say(editMode and "Edit mode: A changes decoration" or "World mode: A interacts")
+      say(editMode and "Edit mode: A changes nearby decor" or "World mode: A interacts nearby")
     end
-    previousUp, previousDown, previousB = up, down, b
+    previousB = b
+    local near, nearDistance = nearestPlot()
+    if nearDistance <= 22 * 22 then emu:write8(CURSOR, near) end
 
     local count = emu:read8(REQ_COUNT)
     if count ~= seenReq then
       seenReq = count
       if clock > 10 then
-        local selected = emu:read8(REQ_SLOT)
-        if editMode then
+        local selected, distance = nearestPlot()
+        if distance > 22 * 22 then
+          say("Move closer to an object")
+        elseif editMode then
           decor[selected + 1] = ((decor[selected + 1] or 0) + 1) % #DECOR_NAMES
           saveDecor()
           say("Placed: " .. DECOR_NAMES[decor[selected + 1] + 1])
