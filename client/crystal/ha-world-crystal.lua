@@ -33,6 +33,7 @@ local entities, status, online, lastMsg = {}, "bridge offline", false, nil
 local clock, commandNo, notice, noticeFrames = 0, 0, "", 0
 local seenReq, nextSlot, saved, nibbles = 0, 0, nil, 0
 local editMode, previousB, moveCooldown = false, false, 0
+local selectedDecorKind, previousSelect = 1, false
 local playerX, playerY = 78, 88
 local DECOR_FILE = DIR .. "crystal-decor.txt"
 -- Independent world decorations. These do not consume or replace HA entity slots.
@@ -177,20 +178,19 @@ local function nearestDecoration()
 end
 
 local function placeDecoration()
+  -- A moves the nearest decoration to the player's feet, or places a new one.
   local found = nearestDecoration()
   if found then
-    local d = decor[found]
-    d.kind = (d.kind + 1) % #DECOR_NAMES
-    if d.kind == 0 then say("Decoration removed")
-    else say(DECOR_NAMES[d.kind + 1] .. " selected") end
+    decor[found] = {kind = selectedDecorKind, x = playerX, y = playerY}
     saveDecor()
+    say("Moved " .. DECOR_NAMES[selectedDecorKind + 1])
     return
   end
   for i = 1, DECOR_LIMIT do
     if not decor[i] or decor[i].kind == 0 then
-      decor[i] = {kind = 1, x = playerX, y = playerY}
+      decor[i] = {kind = selectedDecorKind, x = playerX, y = playerY}
       saveDecor()
-      say("Plant placed")
+      say("Placed " .. DECOR_NAMES[selectedDecorKind + 1])
       return
     end
   end
@@ -343,7 +343,7 @@ local function draw()
   local label = noticeFrames > 0 and notice or (editMode and "DECORATE: A place / change" or (e and e.name or "Your room"))
   painter:drawText(label, 11, h - 20)
   painter:setFillColor(0xFFB9D9D0)
-  local detail = editMode and "B: finish   D-pad: move" or (e and (e.value ~= "" and e.value or (e.on and "ON" or "OFF")) or "Walk up to a device")
+  local detail = editMode and ("SELECT: " .. DECOR_NAMES[selectedDecorKind + 1] .. "   A: place") or (e and (e.value ~= "" and e.value or (e.on and "ON" or "OFF")) or "Walk up to a device")
   painter:drawText(detail, 11, h - 10)
   layer:update()
 end
@@ -393,9 +393,17 @@ local function start()
     local b = emu:getKey(C.GB_KEY.B) ~= 0
     if b and not previousB then
       editMode = not editMode
-      say(editMode and "Edit mode: A changes nearby decor" or "World mode: A interacts nearby")
+      say(editMode and "Edit: SELECT changes item, A places/moves" or "World mode: A interacts nearby")
     end
     previousB = b
+
+    -- SELECT cycles the decoration palette while editing.
+    local selectKey = emu:getKey(C.GB_KEY.SELECT) ~= 0
+    if editMode and selectKey and not previousSelect then
+      selectedDecorKind = (selectedDecorKind % (#DECOR_NAMES - 1)) + 1
+      say("Item: " .. DECOR_NAMES[selectedDecorKind + 1])
+    end
+    previousSelect = selectKey
     local near, nearDistance = nearestEntity()
     if nearDistance <= 28 * 28 then emu:write8(CURSOR, near) end
 
