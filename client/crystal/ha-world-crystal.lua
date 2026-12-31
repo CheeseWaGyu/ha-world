@@ -33,9 +33,33 @@ local entities, status, online, lastMsg = {}, "bridge offline", false, nil
 local clock, commandNo, notice, noticeFrames = 0, 0, "", 0
 local seenReq, nextSlot, saved, nibbles = 0, 0, nil, 0
 local editMode, previousUp, previousDown, previousB = false, false, false, false
-local bucket = storage:getBucket("ha_world_crystal")
-local decor = bucket.decor or {0, 0, 0, 0, 0, 0, 0, 0}
+local DECOR_FILE = DIR .. "crystal-decor.txt"
+local decor = {0, 0, 0, 0, 0, 0, 0, 0}
 local DECOR_NAMES = {"Empty", "Tree", "Lamp", "Fountain", "Sign"}
+
+-- mGBA 0.11 does not expose a global `storage` object. Persist decorations
+-- beside state.txt using ordinary Lua file I/O instead.
+local function loadDecor()
+  local f = io.open(DECOR_FILE, "r")
+  if not f then return end
+  for i = 1, 8 do
+    local value = tonumber(f:read("*l") or "")
+    if value and value >= 0 and value < #DECOR_NAMES then decor[i] = math.floor(value) end
+  end
+  f:close()
+end
+
+local function saveDecor()
+  local tmp = DECOR_FILE .. ".tmp"
+  local f = io.open(tmp, "w")
+  if not f then say("Cannot save decorations") return false end
+  for i = 1, 8 do f:write(tostring(decor[i] or 0), "\\n") end
+  f:close()
+  if not os.rename(tmp, DECOR_FILE) then say("Cannot update decoration file") return false end
+  return true
+end
+
+loadDecor()
 local layer = canvas:newLayer(canvas:screenWidth(), canvas:screenHeight())
 local painter = image.newPainter(layer.image)
 painter:loadDefaultFont()
@@ -243,8 +267,7 @@ local function start()
         local selected = emu:read8(REQ_SLOT)
         if editMode then
           decor[selected + 1] = ((decor[selected + 1] or 0) + 1) % #DECOR_NAMES
-          bucket.decor = decor
-          bucket:flush()
+          saveDecor()
           say("Placed: " .. DECOR_NAMES[decor[selected + 1] + 1])
         else
           activate(selected)
