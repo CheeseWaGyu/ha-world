@@ -32,6 +32,10 @@ assert(emu and emu:getGameTitle():find("PM_CRYSTAL"), "Load Pokemon Crystal firs
 local entities, status, online, lastMsg = {}, "bridge offline", false, nil
 local clock, commandNo, notice, noticeFrames = 0, 0, "", 0
 local seenReq, nextSlot, saved, nibbles = 0, 0, nil, 0
+local editMode, previousUp, previousDown, previousB = false, false, false, false
+local bucket = storage:getBucket("ha_world_crystal")
+local decor = bucket.decor or {0, 0, 0, 0, 0, 0, 0, 0}
+local DECOR_NAMES = {"Empty", "Tree", "Lamp", "Fountain", "Sign"}
 local layer = canvas:newLayer(canvas:screenWidth(), canvas:screenHeight())
 local painter = image.newPainter(layer.image)
 painter:loadDefaultFont()
@@ -147,6 +151,29 @@ local function draw()
       painter:setFillColor(0xFF315D70)
       painter:drawRectangle(x + 13, y + 20, 5, 5)
     end
+    -- Decorative props are local to the Lua world and do not alter HA entities.
+    local prop = decor[i + 1] or 0
+    if prop == 1 then
+      painter:setFillColor(0xFF245A36)
+      painter:drawCircle(x + 10, y + 8, 12)
+      painter:setFillColor(0xFF8B633D)
+      painter:drawRectangle(x + 15, y + 17, 3, 10)
+    elseif prop == 2 then
+      painter:setFillColor(0xFFFFE58A)
+      painter:drawCircle(x + 10, y + 8, 8)
+      painter:setFillColor(0xFF594A35)
+      painter:drawRectangle(x + 15, y + 16, 3, 11)
+    elseif prop == 3 then
+      painter:setFillColor(0xFF75C7D5)
+      painter:drawCircle(x + 8, y + 9, 14)
+      painter:setFillColor(0xFFB5E8E8)
+      painter:drawRectangle(x + 11, y + 13, 7, 2)
+    elseif prop == 4 then
+      painter:setFillColor(0xFFFFE8A3)
+      painter:drawRectangle(x + 7, y + 9, 17, 9)
+      painter:setFillColor(0xFF493D32)
+      painter:drawText("!", x + 13, y + 9)
+    end
     if selected then
       -- A tiny trainer marker shows the current position.
       painter:setFillColor(0xFFFFFFFF)
@@ -163,7 +190,8 @@ local function draw()
   painter:setFillColor(0xFFE5F1E8)
   painter:drawText(e and (e.value ~= "" and e.value or (e.on and "ON" or "OFF")) or "A: interact", 4, h - 14)
   painter:setFillColor(0xFFFFD36B)
-  painter:drawText(noticeFrames > 0 and notice or ("HA: " .. status), 83, h - 14)
+  local hint = editMode and ("EDIT: A place " .. (DECOR_NAMES[(decor[slot + 1] or 0) + 1])) or "B: edit"
+  painter:drawText(noticeFrames > 0 and notice or hint, 83, h - 14)
   layer:update()
 end
 
@@ -193,10 +221,35 @@ local function start()
   frame = callbacks:add("frame", function()
     clock = clock + 1
     if clock % 20 == 1 then refresh() end
+
+    -- The tiny WRAM program currently handles left/right. Add vertical navigation
+    -- here so the 4x2 world grid can be traversed without touching the bridge/ASM.
+    local up = emu:getKey(C.GB_KEY.UP) ~= 0
+    local down = emu:getKey(C.GB_KEY.DOWN) ~= 0
+    local b = emu:getKey(C.GB_KEY.B) ~= 0
+    local current = emu:read8(CURSOR) % 8
+    if up and not previousUp then emu:write8(CURSOR, (current + 4) % 8) end
+    if down and not previousDown then emu:write8(CURSOR, (current + 4) % 8) end
+    if b and not previousB then
+      editMode = not editMode
+      say(editMode and "Edit mode: A changes decoration" or "World mode: A interacts")
+    end
+    previousUp, previousDown, previousB = up, down, b
+
     local count = emu:read8(REQ_COUNT)
     if count ~= seenReq then
       seenReq = count
-      if clock > 10 then activate(emu:read8(REQ_SLOT)) end
+      if clock > 10 then
+        local selected = emu:read8(REQ_SLOT)
+        if editMode then
+          decor[selected + 1] = ((decor[selected + 1] or 0) + 1) % #DECOR_NAMES
+          bucket.decor = decor
+          bucket:flush()
+          say("Placed: " .. DECOR_NAMES[decor[selected + 1] + 1])
+        else
+          activate(selected)
+        end
+      end
     end
     if noticeFrames > 0 then noticeFrames = noticeFrames - 1 end
     draw()
