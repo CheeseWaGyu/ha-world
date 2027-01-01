@@ -145,10 +145,10 @@ local function draw()
   painter:setFillColor(0xFF000000)
   local mode = emu:read8(MODE)
   local cell = emu:read8(mode == 2 and PICK or TARGET)
-  if mode == 1 then
+  if mode ~= 2 then
     for i = 0, 89 do
       local link = emu:read8(LINKS + i)
-      if link > 0 then painter:drawText(tostring(link), (i % 10) * 16 + 2, math.floor(i / 10) * 16 + 9) end
+      if link > 0 then painter:drawText(tostring(link), (i % 10) * 16 + 5, math.floor(i / 10) * 16 + 2) end
     end
   end
   local link = (mode ~= 2 and cell < 90) and emu:read8(LINKS + cell) or 0
